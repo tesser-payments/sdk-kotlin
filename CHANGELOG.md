@@ -11,6 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+### Deprecated
+
+### Removed
+
+### Fixed
+
+### Security
+
+## [0.3.0] - 2026-12-17
+
+### Changed
+
 - `signStep` now requests sponsored transfers on Base, Ethereum, Polygon,
   their testnets, Tempo and Tempo Moderato. Turnkey pays the network fee.
   Keep using the same inputs and submit the returned signature as usual.
@@ -19,14 +31,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Once Tesser records the first sponsored request, it permanently rejects
   legacy signatures for that wallet on that network, even if Turnkey later
   declines the request.
-
-### Deprecated
-
-### Removed
-
-### Fixed
-
-### Security
 
 ## [0.2.1] - 2026-11-19
 
@@ -127,7 +131,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `examples/create-wallet` reference script that performs the full OAuth
   handshake and submits a wallet-creation request against Tesser staging.
 
-[Unreleased]: https://github.com/tesser-payments/sdk-kotlin/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/tesser-payments/sdk-kotlin/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/tesser-payments/sdk-kotlin/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/tesser-payments/sdk-kotlin/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/tesser-payments/sdk-kotlin/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/tesser-payments/sdk-kotlin/compare/v0.0.4...v0.1.0
