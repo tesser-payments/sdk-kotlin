@@ -313,9 +313,6 @@ private fun buildStepForSigning(
     val signWith = fetchCryptoWalletAddress(config.tesserBaseUrl, token, fromAccountId)
     return StepForSigning(
         id = stepDto.requireString("id"),
-        // Webhook step DTO uses `rebalance_id` for the parent UUID; the GET
-        // response uses `transfer_id` for the same value. Read `rebalance_id`
-        // here since this code is fed by the webhook event.
         transferId = stepDto.requireString("rebalance_id"),
         unsignedTransaction = stepDto.requireString("unsigned_transaction"),
         signWith = signWith,

@@ -60,7 +60,13 @@ fun main(): Unit =
 
         println("Polling rebalance $rebalanceId until step is `signature_requested` ...")
         val readyStep = pollUntilSignatureRequested(config.tesserBaseUrl, token, rebalanceId)
-        val step = buildStepForSigning(config, token, readyStep)
+        val step =
+            buildStepForSigning(
+                config = config,
+                token = token,
+                rebalanceId = rebalanceId,
+                stepDto = readyStep,
+            )
 
         println(
             "Signing step ${step.id} for transfer ${step.transferId} " +
@@ -181,6 +187,7 @@ private fun createRebalance(
 private fun buildStepForSigning(
     config: ExampleConfig,
     token: String,
+    rebalanceId: String,
     stepDto: JsonObject,
 ): StepForSigning {
     // Use the user-facing account/network we sent on the rebalance request,
@@ -192,7 +199,7 @@ private fun buildStepForSigning(
     val signWith = fetchCryptoWalletAddress(config.tesserBaseUrl, token, fromAccountId)
     return StepForSigning(
         id = stepDto.requireString("id"),
-        transferId = stepDto.requireString("transfer_id"),
+        transferId = rebalanceId,
         unsignedTransaction = stepDto.requireString("unsigned_transaction"),
         signWith = signWith,
         network = network,
