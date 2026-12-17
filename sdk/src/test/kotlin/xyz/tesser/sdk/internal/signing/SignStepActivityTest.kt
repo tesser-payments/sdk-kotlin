@@ -2,165 +2,196 @@ package xyz.tesser.sdk.internal.signing
 
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.string.shouldContain
-import io.mockk.coEvery
-import io.mockk.coVerify
-import io.mockk.mockk
-import io.mockk.slot
+import io.kotest.matchers.string.shouldMatch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
-import xyz.tesser.sdk.SignStepOptions
+import org.junit.jupiter.api.TestFactory
+import xyz.tesser.sdk.LocalSigner
 import xyz.tesser.sdk.SigningConfig
 import xyz.tesser.sdk.StepForSigning
 import xyz.tesser.sdk.error.TesserError
 import java.util.Base64
 
 class SignStepActivityTest {
-    private val cfg =
+    private val signing =
         SigningConfig(
-            publicKey = "02".repeat(33),
-            privateKey = "01".repeat(32),
+            publicKey = "036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
+            privateKey = "0".repeat(63) + "1",
             enclaveId = "org_test_step",
         )
+    private val httpClient = StubHttpClient.failingWith(AssertionError("Step signing must stay local"))
+    private val signer = LocalSigner(signing, httpClient = httpClient)
+    private val shared = loadFixtures("sponsored-signing.json")
+    private val additional = loadFixtures("sponsored-signing-jvm.json")
 
-    private val step =
+    private fun loadFixtures(name: String): JsonObject {
+        val contents = javaClass.getResource("/fixtures/$name")!!.readText()
+        return Json.parseToJsonElement(contents).jsonObject
+    }
+
+    private fun cases(group: String): List<JsonObject> =
+        (shared.getValue(group).jsonArray + additional.getValue(group).jsonArray).map { it.jsonObject }
+
+    private fun step(fixture: JsonObject) =
         StepForSigning(
             id = "step_abc",
             transferId = "reb_123",
-            unsignedTransaction = "0x02ed81893a850165a0bc0085012a05f200825208949c4e7f2b1d8a4e6cb3f58a2d6e9b1c4f880de0b6b3a764000080c0",
-            signWith = "0xb909cbe4a348754b17b474df9f12ab8842020165",
-            network = "BASE_SEPOLIA",
+            unsignedTransaction = fixture.getValue("unsignedTransaction").jsonPrimitive.content,
+            signWith = "0x34826A8579512E428f57A0B1d5a803A09324c53c",
+            network = fixture.getValue("network").jsonPrimitive.content,
         )
 
-    private fun stubStamp(): Stamp =
-        mockk<Stamp>().also {
-            coEvery { it.stamp(any(), any()) } returns
-                StampResult(
-                    stampHeaderName = "X-Stamp",
-                    stampHeaderValue = "FAKE_STAMP_VALUE",
-                )
-        }
-
-    @Test
-    fun `stamps a Turnkey ACTIVITY_TYPE_SIGN_TRANSACTION_V2 body`() =
-        runTest {
-            val bodySlot = slot<String>()
-            val stamp =
-                mockk<Stamp>().also {
-                    coEvery { it.stamp(any(), capture(bodySlot)) } returns
-                        StampResult("X-Stamp", "STAMP_VALUE")
+    @TestFactory
+    fun `signs one sponsored call on each supported chain`(): List<DynamicTest> =
+        cases("valid").map { fixture ->
+            val step = step(fixture)
+            val description = fixture["description"]?.jsonPrimitive?.content ?: step.network
+            DynamicTest.dynamicTest(description) {
+                runTest {
+                    assertSponsoredCall(signing, step, fixture)
                 }
-            signStepInternal(cfg, step, SignStepOptions(), stamp)
-
-            val stampedBody = Json.parseToJsonElement(bodySlot.captured).jsonObject
-            stampedBody["type"]!!.jsonPrimitive.content shouldBe "ACTIVITY_TYPE_SIGN_TRANSACTION_V2"
-            stampedBody["organizationId"]!!.jsonPrimitive.content shouldBe cfg.enclaveId
-            val params = stampedBody["parameters"]!!.jsonObject
-            params["signWith"]!!.jsonPrimitive.content shouldBe step.signWith
-            params["unsignedTransaction"]!!.jsonPrimitive.content shouldBe step.unsignedTransaction
-            params["type"]!!.jsonPrimitive.content shouldBe "TRANSACTION_TYPE_ETHEREUM"
+            }
         }
 
     @Test
-    fun `returns a base64 composite signature containing body and stamp`() =
+    fun `the same transaction uses each signer's key, organization and wallet`() =
         runTest {
-            val result = signStepInternal(cfg, step, SignStepOptions(), stubStamp())
-            val decoded = String(Base64.getDecoder().decode(result.signature))
-            val composite = Json.parseToJsonElement(decoded).jsonObject
-            composite["stamp"]!!.jsonPrimitive.content shouldBe "FAKE_STAMP_VALUE"
-            val innerBody = Json.parseToJsonElement(composite["body"]!!.jsonPrimitive.content).jsonObject
-            innerBody["type"]!!.jsonPrimitive.content shouldBe "ACTIVITY_TYPE_SIGN_TRANSACTION_V2"
+            val fixture = shared.getValue("valid").jsonArray.first().jsonObject
+            val original = step(fixture)
+            val otherSigning =
+                SigningConfig(
+                    publicKey = "037cf27b188d034f7e8a52380304b51ac3c08969e277f21b35a60b48fc47669978",
+                    privateKey = "0".repeat(63) + "2",
+                    enclaveId = "org_other",
+                )
+            val otherStep = original.copy(signWith = "0x1111111111111111111111111111111111111111")
+            assertSponsoredCall(signing, original, fixture)
+            assertSponsoredCall(otherSigning, otherStep, fixture)
+        }
+
+    private suspend fun assertSponsoredCall(
+        config: SigningConfig,
+        step: StepForSigning,
+        fixture: JsonObject,
+    ) {
+        val parameters =
+            buildJsonObject {
+                put("from", step.signWith)
+                put("caip2", fixture.getValue("caip2"))
+                put("sponsor", true)
+                put("calls", JsonArray(listOf(fixture.getValue("call"))))
+            }
+        assertSignedBody(step, "ACTIVITY_TYPE_ETH_SEND_TRANSACTION_V2", parameters, config)
+    }
+
+    @TestFactory
+    fun `rejects invalid sponsored transactions with SigningError`(): List<DynamicTest> =
+        cases("invalid").map { fixture ->
+            DynamicTest.dynamicTest(fixture.getValue("description").jsonPrimitive.content) {
+                runTest {
+                    shouldThrow<TesserError.SigningError> { signer.signStep(step(fixture)) }
+                }
+            }
         }
 
     @Test
-    fun `echoes the unsignedTransaction on the result`() =
+    fun `keeps the full unsigned 256-bit value and normalizes hex`() =
         runTest {
-            val result = signStepInternal(cfg, step, SignStepOptions(), stubStamp())
-            result.unsignedTransaction shouldBe step.unsignedTransaction
+            val transaction = "0x02F83E018080808094112233445566778899AABBCCDDEEFF0011223344A0" + "FF".repeat(32) + "8180C0"
+            val step =
+                StepForSigning(
+                    id = "step_abc",
+                    transferId = "reb_123",
+                    unsignedTransaction = transaction,
+                    signWith = "0x34826A8579512E428f57A0B1d5a803A09324c53c",
+                    network = "ETHEREUM",
+                )
+            val result = signer.signStep(step)
+            result.unsignedTransaction shouldBe transaction
+            val parameters = Json.parseToJsonElement(result.metadata.body).jsonObject.getValue("parameters").jsonObject
+            val call = parameters.getValue("calls").jsonArray.single().jsonObject
+            call.getValue("to").jsonPrimitive.content shouldBe "0x112233445566778899aabbccddeeff0011223344"
+            call.getValue("value") shouldBe JsonPrimitive("115792089237316195423570985008687907853269984665640564039457584007913129639935")
+            call.getValue("data").jsonPrimitive.content shouldBe "0x80"
         }
 
     @Test
-    fun `metadata threads through stamp header values and the stamped body`() =
+    fun `signs the original Solana transaction`() =
         runTest {
-            val result = signStepInternal(cfg, step, SignStepOptions(), stubStamp())
-            result.metadata.stampHeaderName shouldBe "X-Stamp"
-            result.metadata.stampHeaderValue shouldBe "FAKE_STAMP_VALUE"
-            result.metadata.body shouldContain "ACTIVITY_TYPE_SIGN_TRANSACTION_V2"
-            result.metadata.body shouldContain step.unsignedTransaction
-        }
-
-    @Test
-    fun `Solana network maps to TRANSACTION_TYPE_SOLANA`() =
-        runTest {
-            val solanaStep =
-                step.copy(
+            val step =
+                StepForSigning(
+                    id = "step_abc",
+                    transferId = "reb_123",
+                    unsignedTransaction = "0xdeadbeef",
+                    signWith = "11111111111111111111111111111111",
                     network = "SOLANA",
-                    signWith = "9wXn6solBase58Address",
                 )
-            val bodySlot = slot<String>()
-            val stamp =
-                mockk<Stamp>().also {
-                    coEvery { it.stamp(any(), capture(bodySlot)) } returns
-                        StampResult("X-Stamp", "STAMP_VALUE")
+            val parameters =
+                buildJsonObject {
+                    put("signWith", step.signWith)
+                    put("unsignedTransaction", step.unsignedTransaction)
+                    put("type", "TRANSACTION_TYPE_SOLANA")
                 }
-            signStepInternal(cfg, solanaStep, SignStepOptions(), stamp)
-            val params = Json.parseToJsonElement(bodySlot.captured).jsonObject["parameters"]!!.jsonObject
-            params["type"]!!.jsonPrimitive.content shouldBe "TRANSACTION_TYPE_SOLANA"
+            assertSignedBody(step, "ACTIVITY_TYPE_SIGN_TRANSACTION_V2", parameters, signing)
         }
 
     @Test
-    fun `Ethereum Sepolia network maps to TRANSACTION_TYPE_ETHEREUM`() =
+    fun `unsupported networks fail before transaction decoding`() =
         runTest {
-            val sepoliaStep = step.copy(network = "ETHEREUM_SEPOLIA")
-            val bodySlot = slot<String>()
-            val stamp =
-                mockk<Stamp>().also {
-                    coEvery { it.stamp(any(), capture(bodySlot)) } returns
-                        StampResult("X-Stamp", "STAMP_VALUE")
-                }
-            signStepInternal(cfg, sepoliaStep, SignStepOptions(), stamp)
-            val params = Json.parseToJsonElement(bodySlot.captured).jsonObject["parameters"]!!.jsonObject
-            params["type"]!!.jsonPrimitive.content shouldBe "TRANSACTION_TYPE_ETHEREUM"
-        }
-
-    @Test
-    fun `Tempo networks preserve the approved transaction in the stamped envelope`() =
-        runTest {
-            for (network in listOf("TEMPO", "TEMPO_MODERATO")) {
-                val tempoStep = step.copy(network = network, unsignedTransaction = "0x76deadbeef")
-                val stamp = stubStamp()
-                val result = signStepInternal(cfg, tempoStep, SignStepOptions(), stamp)
-                val envelope = Json.parseToJsonElement(String(Base64.getDecoder().decode(result.signature))).jsonObject
-                envelope.keys shouldBe setOf("body", "stamp")
-                envelope["stamp"]!!.jsonPrimitive.content shouldBe "FAKE_STAMP_VALUE"
-                envelope["stamp"]!!.jsonPrimitive.content shouldBe result.metadata.stampHeaderValue
-                val stampedBody = envelope["body"]!!.jsonPrimitive.content
-                stampedBody shouldBe result.metadata.body
-                coVerify(exactly = 1) { stamp.stamp(cfg, stampedBody) }
-                result.unsignedTransaction shouldBe tempoStep.unsignedTransaction
-                val body = Json.parseToJsonElement(stampedBody).jsonObject
-                body["type"]!!.jsonPrimitive.content shouldBe "ACTIVITY_TYPE_SIGN_TRANSACTION_V2"
-                body["organizationId"]!!.jsonPrimitive.content shouldBe cfg.enclaveId
-                val timestampMs = body["timestampMs"]!!.jsonPrimitive.content.toLong()
-                (timestampMs > 0) shouldBe true
-                val parameters = body["parameters"]!!.jsonObject
-                parameters["type"]!!.jsonPrimitive.content shouldBe "TRANSACTION_TYPE_TEMPO"
-                parameters["signWith"]!!.jsonPrimitive.content shouldBe tempoStep.signWith
-                parameters["unsignedTransaction"]!!.jsonPrimitive.content shouldBe tempoStep.unsignedTransaction
+            for (network in listOf("MARS_TESTNET", "STELLAR", "base_sepolia")) {
+                val step =
+                    StepForSigning(
+                        id = "step_abc",
+                        transferId = "reb_123",
+                        unsignedTransaction = "0x00",
+                        signWith = "0xabc",
+                        network = network,
+                    )
+                shouldThrow<TesserError.ConfigError> { signer.signStep(step) }
             }
         }
 
-    @Test
-    fun `unknown network throws ConfigError before any stamping`() =
-        runTest {
-            val unknownNet = step.copy(network = "MARS_TESTNET")
-            val stamp = stubStamp()
-            shouldThrow<TesserError.ConfigError> {
-                signStepInternal(cfg, unknownNet, SignStepOptions(), stamp)
+    private suspend fun assertSignedBody(
+        step: StepForSigning,
+        type: String,
+        parameters: JsonObject,
+        config: SigningConfig,
+    ) {
+        val localSigner = LocalSigner(config, httpClient = httpClient)
+        val startedAt = System.currentTimeMillis()
+        val result = localSigner.signStep(step)
+        val finishedAt = System.currentTimeMillis()
+        result.unsignedTransaction shouldBe step.unsignedTransaction
+        val metadata = result.metadata
+        val envelope = Json.parseToJsonElement(Base64.getDecoder().decode(result.signature).decodeToString())
+        envelope shouldBe
+            buildJsonObject {
+                put("body", metadata.body)
+                put("stamp", metadata.stampHeaderValue)
             }
-            coVerify(exactly = 0) { stamp.stamp(any(), any()) }
-        }
+        metadata.stampHeaderName shouldBe "X-Stamp"
+        assertValidStamp(metadata.body, metadata.stampHeaderValue, config.publicKey)
+
+        val body = Json.parseToJsonElement(metadata.body).jsonObject
+        val timestamp = body.getValue("timestampMs").jsonPrimitive.content
+        timestamp shouldMatch Regex("[1-9][0-9]+")
+        (timestamp.toLong() in startedAt..finishedAt) shouldBe true
+        body shouldBe
+            buildJsonObject {
+                put("type", type)
+                put("timestampMs", timestamp)
+                put("organizationId", config.enclaveId)
+                put("parameters", parameters)
+            }
+    }
 }

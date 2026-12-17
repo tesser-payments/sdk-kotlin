@@ -19,8 +19,9 @@ package xyz.tesser.sdk
  *   Fetch via `GET /v1/accounts/{from_account_id}` and use
  *   `crypto_wallet_address`.
  * @property network The Tesser-style network identifier from the step
- *   (`step.from_network`), e.g. `BASE_SEPOLIA`, `ETHEREUM`, `SOLANA`. Used
- *   to sign the transaction in that network's format. Throws
+ *   (`step.from_network`), e.g. `BASE_SEPOLIA`, `ETHEREUM`, `SOLANA`.
+ *   For sponsored transfers, this selects the transaction format and the
+ *   chain ID the SDK checks before signing. Throws
  *   [xyz.tesser.sdk.error.TesserError.ConfigError] at sign time for
  *   unsupported networks.
  */

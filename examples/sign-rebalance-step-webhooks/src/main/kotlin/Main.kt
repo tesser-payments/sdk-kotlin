@@ -1,7 +1,7 @@
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -88,6 +88,13 @@ fun main(): Unit =
                     val eventStatus = stepObject?.get("status")?.jsonPrimitive?.contentOrNull
                     eventStepId == step.id && eventStatus == "completed"
                 }
+            if (completed == null) {
+                println(
+                    "Settlement unknown for step ${step.id}. Check GET /v1/treasury/rebalances/$rebalanceId. " +
+                        "Do not sign again or create a replacement while the outcome is unknown.",
+                )
+                return@use
+            }
             printCompletedStep(completed)
         }
     }
@@ -176,11 +183,11 @@ private class WebhookListener private constructor(
     ): JsonObject =
         awaitEventWhere(timeout, "type=$type") { envelope ->
             envelope["type"]?.jsonPrimitive?.content == type
-        }
+        } ?: error("Timed out waiting for $type")
 
     /**
      * Receive events from the channel, discarding any that don't satisfy
-     * [predicate]. Throws if the timeout elapses before a matching event
+     * [predicate]. Returns null if the timeout elapses before a matching event
      * arrives. [label] is used only in skip logging so the run output makes
      * sense to someone reading along.
      */
@@ -188,11 +195,11 @@ private class WebhookListener private constructor(
         timeout: Duration = 60.seconds,
         label: String = "predicate",
         predicate: (JsonObject) -> Boolean,
-    ): JsonObject =
-        withTimeout(timeout) {
+    ): JsonObject? =
+        withTimeoutOrNull(timeout) {
             while (true) {
                 val envelope = events.receive()
-                if (predicate(envelope)) return@withTimeout envelope
+                if (predicate(envelope)) return@withTimeoutOrNull envelope
                 val type = envelope["type"]?.jsonPrimitive?.content
                 val id = envelope["id"]?.jsonPrimitive?.content
                 println("  (skipping webhook event — $label not satisfied; type=$type id=$id)")

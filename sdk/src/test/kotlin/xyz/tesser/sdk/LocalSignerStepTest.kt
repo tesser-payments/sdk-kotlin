@@ -26,9 +26,9 @@ class LocalSignerStepTest {
         StepForSigning(
             id = "step_abc",
             transferId = "reb_123",
-            unsignedTransaction = "0x02ed81893a850165a0bc",
+            unsignedTransaction = "0x02ea82210507830f4240831e8480830186a094222222222222222222222222222222222222222280821234c0",
             signWith = "0xb909cbe4a348754b17b474df9f12ab8842020165",
-            network = "BASE_SEPOLIA",
+            network = "BASE",
         )
 
     private fun stubStamp(): Stamp =
@@ -46,14 +46,14 @@ class LocalSignerStepTest {
         }
 
     @Test
-    fun `signStep payload body is a Turnkey activity referencing the unsigned transaction and signWith`() =
+    fun `signStep authorizes a sponsored call from the step address`() =
         runTest {
             val signer = LocalSigner(cfg, "https://api.tesser.xyz", createDefaultHttpClient(), stubStamp())
             val result = signer.signStep(step)
             val composite = String(Base64.getDecoder().decode(result.signature))
             val body = Json.parseToJsonElement(composite).jsonObject["body"]!!.jsonPrimitive.content
-            body shouldContain "ACTIVITY_TYPE_SIGN_TRANSACTION_V2"
-            body shouldContain step.unsignedTransaction
+            body shouldContain "ACTIVITY_TYPE_ETH_SEND_TRANSACTION_V2"
+            body shouldContain "eip155:8453"
             body shouldContain step.signWith
         }
 

@@ -103,9 +103,9 @@ val signer = LocalSigner(
   `STABLECOIN_ETHEREUM`, it first fetches the request to sign from the Tesser
   API and checks that it matches your parameters. The private key never leaves
   the JVM.
-- `LocalSigner.signStep(...)` signs the unsigned transaction bytes that the
-  Tesser API delivers via a `step.signature_requested` webhook event. The
-  resulting signature is the value submitted back to
+- `LocalSigner.signStep(...)` authorizes a [sponsored transfer](#sponsored-transfers)
+  or a Solana transaction using the step from `step.signature_requested`.
+  For a rebalance, submit the returned `signature` to
   `POST /v1/treasury/rebalances/{transferId}/steps/{stepId}/sign`.
 - Three wallet types: `STABLECOIN_ETHEREUM`, `STABLECOIN_SOLANA`, and
   `STABLECOIN_STELLAR`. Tesser currently supports managed wallets for
@@ -120,16 +120,37 @@ val signer = LocalSigner(
   way on retry. Without `apiBaseUrl`, if neither environment accepts your
   signing key, the `APIError` from production is thrown.
 
-## Tempo transfers
+## Sponsored transfers
 
-1. Pass the Tempo transaction Tesser provides (`0x76...`), your wallet
-   address, and `TEMPO` or `TEMPO_MODERATO` in `StepForSigning` to
-   `LocalSigner.signStep(...)`.
-2. The SDK authorizes the transaction with your API key, without changing
-   it. Submit the returned `signature` to the Tesser signing endpoint.
-3. Tesser completes the transfer, broadcasts it, and pays the network fee.
+This feature is available in the local build. The published version
+`0.2.1` in the installation examples still uses legacy signing.
 
-Unknown networks raise `TesserError.ConfigError` before anything is signed.
+Pass the step's `unsigned_transaction`, wallet address and network to
+`LocalSigner.signStep` as usual. The network determines which format to use.
+
+| Transaction | Networks |
+| --- | --- |
+| EIP-1559 (`0x02`) | `BASE`, `BASE_SEPOLIA`, `ETHEREUM`, `ETHEREUM_SEPOLIA`, `POLYGON`, `POLYGON_AMOY` |
+| Tempo (`0x76`) | `TEMPO`, `TEMPO_MODERATO` |
+
+The SDK checks the chain and signs a request to execute one call with the
+original destination, data and value. Your application submits the returned
+`signature` to Tesser. Tesser checks the call and forwards the request to
+Turnkey, which chooses the nonce and gas settings, broadcasts the transaction
+and pays the network fee.
+
+**Upgrade all signers that share a wallet on a network together.** Once
+Tesser records the first sponsored request for that wallet on that network,
+it permanently rejects new legacy signatures there. This takes effect
+before Turnkey responds.
+
+On `SOLANA`, the SDK still signs the original transaction. A sponsored transaction
+must have a destination and a valid access list. Tempo transactions must
+contain exactly one call and no validity window because the sponsored
+request cannot preserve a time limit.
+
+The suspending call throws `TesserError.ConfigError` for an unknown network
+and `TesserError.SigningError` for a chain mismatch or invalid transaction.
 
 ## Contributing
 
