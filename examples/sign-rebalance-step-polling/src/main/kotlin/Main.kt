@@ -1,6 +1,7 @@
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -72,6 +73,13 @@ fun main(): Unit =
 
         println("Polling rebalance until the step's status is `completed` ...")
         val finalStep = pollUntilStepCompleted(config.tesserBaseUrl, token, rebalanceId, step.id)
+        if (finalStep == null) {
+            println(
+                "Settlement unknown for step ${step.id}. Check GET /v1/treasury/rebalances/$rebalanceId. " +
+                    "Do not sign again or create a replacement while the outcome is unknown.",
+            )
+            return@runBlocking
+        }
         printFinalStep(finalStep)
     }
 
@@ -265,15 +273,15 @@ private suspend fun pollUntilSignatureRequested(
 
 /**
  * Poll the rebalance until the step matching [stepId] has `status == "completed"`.
- * Throws on timeout or if any step reports `failed_at`.
+ * Returns null on timeout and throws if the step reports `failed_at`.
  */
 private suspend fun pollUntilStepCompleted(
     baseUrl: String,
     token: String,
     rebalanceId: String,
     stepId: String,
-): JsonObject =
-    withTimeout(5.minutes) {
+): JsonObject? =
+    withTimeoutOrNull(5.minutes) {
         var lastReportedStatus: String? = null
         while (true) {
             val rebalance = getRebalanceData(baseUrl, token, rebalanceId)
@@ -292,7 +300,7 @@ private suspend fun pollUntilStepCompleted(
                 val reasons = step["status_reasons"]?.toString() ?: "[]"
                 error("Step $stepId failed_at=$failedAt status_reasons=$reasons")
             }
-            if (status == "completed") return@withTimeout step
+            if (status == "completed") return@withTimeoutOrNull step
             delay(2.seconds)
         }
         @Suppress("UNREACHABLE_CODE")

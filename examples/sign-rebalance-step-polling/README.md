@@ -9,7 +9,7 @@ instead of webhooks:
    `signature_requested` status with a populated `unsigned_transaction`.
 4. Sign the step locally with `LocalSigner.signStep`.
 5. POST the signature to `/v1/treasury/rebalances/{id}/steps/{stepId}/sign`.
-6. Poll until the step's `status` is `completed`.
+6. Poll for `completed` for up to five minutes by default.
 
 > **Status:** functional. Use this variant while Tesser webhook delivery is
 > unreliable; it does not require a tunnel, public URL, or webhook
@@ -64,8 +64,10 @@ Polling rebalance until the step's status is `completed` ...
 Rebalance complete. step.id=step_... status=completed completed_at=2026-...
 ```
 
-If you see `Rebalance complete.` with `status=completed`, the round-trip
-succeeded end-to-end.
+`Step submitted.` means Tesser accepted the signature. A sponsored send
+can still be waiting for broadcast. If the example times out before
+`completed`, check the original step with `GET /v1/treasury/rebalances/{id}`.
+Do not sign again or create another rebalance while the outcome is unknown.
 
 ## Troubleshooting
 
@@ -77,7 +79,7 @@ succeeded end-to-end.
 | Polling for `signature_requested` times out at 2 minutes | Tesser hasn't transitioned the step yet (balance issue, network outage, or a delay preparing the step) | Inspect the rebalance via the Tesser dashboard. Common causes: source account has no balance, network is paused, or step prep is stuck. |
 | `Step ... failed_at=...` thrown during polling | Tesser marked the step failed before signing or before finalization | The error includes `status_reasons` from the API; surface that to Tesser support. |
 | `Account ... has no crypto_wallet_address` | Source `FROM_ACCOUNT_ID` is not a wallet-backed account | Use a different account. The example only signs transactions for crypto wallets. |
-| `POST .../sign failed: 422 ... bad signature` | Signature format does not match what the server expects | Capture the unsigned transaction bytes and the produced signature; file an issue with both. |
-| `POST .../sign failed: 409 ... step already signed / expired` | A previous run already submitted, or the rebalance timed out | Create a fresh rebalance and try again. |
-| Polling for `status=completed` times out at 5 minutes | Step is stuck post-submission (chain congestion, RPC outage, indexer lag) | Check the Tesser dashboard for the step's actual status. Increase the polling timeout in `Main.kt::pollUntilStepCompleted` if needed. |
+| `POST .../sign failed: 422 ... bad signature` | Tesser rejected the signature. | Check that the signing key is registered for the wallet and that the wallet address and network match the step. For sponsored transfers, inspect the chain and call locally. Keep the signature private. |
+| `POST .../sign failed: 409` | A request is in progress or the step or wallet state conflicts with the signature. | For `idempotency-0001`, wait briefly and retry the identical request with the same `Idempotency-Key`. For other conflicts, check the error code and the original step. Do not make a new submission while the outcome is unknown. |
+| `Settlement unknown` | The five-minute wait expired before the step reached `completed`. | Check the original rebalance for a later update. |
 | `Could not resolve org.bouncycastle:...` | Network blocked Maven Central | Check VPN/proxy. Maven Central must be reachable for the SDK dependency. |

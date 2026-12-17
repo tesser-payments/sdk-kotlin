@@ -70,35 +70,46 @@ class StampTest {
             val body = """{"hello":"world"}"""
             val result = ApiKeyStamp().stamp(testCfg, body)
 
-            // Decode envelope
-            val decoded = String(Base64.getUrlDecoder().decode(result.stampHeaderValue))
-            val obj = Json.parseToJsonElement(decoded).jsonObject
-            val sigHex = obj["signature"]!!.jsonPrimitive.content
-            val pubHex = obj["publicKey"]!!.jsonPrimitive.content
-
-            // Decompose DER signature into (r, s)
-            val sigBytes = sigHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-            val seq = ASN1InputStream(sigBytes).use { it.readObject() as ASN1Sequence }
-            val r = (seq.getObjectAt(0) as Asn1Int).value
-            val s = (seq.getObjectAt(1) as Asn1Int).value
-
-            // SHA-256 of body
-            val bodyBytes = body.toByteArray(Charsets.UTF_8)
-            val hash =
-                ByteArray(32).also {
-                    val d = SHA256Digest()
-                    d.update(bodyBytes, 0, bodyBytes.size)
-                    d.doFinal(it, 0)
-                }
-
-            // Decompress the 33-byte hex public key into a BC EC point and verify
-            val spec = ECNamedCurveTable.getParameterSpec("secp256r1")
-            val domain = ECDomainParameters(spec.curve, spec.g, spec.n, spec.h)
-            val pubBytes = pubHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-            val q = spec.curve.decodePoint(pubBytes)
-            val pubKeyParams = ECPublicKeyParameters(q, domain)
-
-            val verifier = ECDSASigner().apply { init(false, pubKeyParams) }
-            verifier.verifySignature(hash, r, s) shouldBe true
+            assertValidStamp(body, result.stampHeaderValue, testCfg.publicKey)
         }
+}
+
+internal fun assertValidStamp(
+    body: String,
+    stampHeaderValue: String,
+    expectedPublicKey: String,
+) {
+    // Decode envelope
+    val decoded = String(Base64.getUrlDecoder().decode(stampHeaderValue))
+    val obj = Json.parseToJsonElement(decoded).jsonObject
+    val sigHex = obj["signature"]!!.jsonPrimitive.content
+    val pubHex = obj["publicKey"]!!.jsonPrimitive.content
+
+    pubHex shouldBe expectedPublicKey
+    obj.getValue("scheme").jsonPrimitive.content shouldBe "SIGNATURE_SCHEME_TK_API_P256"
+
+    // Decompose DER signature into (r, s)
+    val sigBytes = sigHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+    val seq = ASN1InputStream(sigBytes).use { it.readObject() as ASN1Sequence }
+    val r = (seq.getObjectAt(0) as Asn1Int).value
+    val s = (seq.getObjectAt(1) as Asn1Int).value
+
+    // SHA-256 of body
+    val bodyBytes = body.toByteArray(Charsets.UTF_8)
+    val hash =
+        ByteArray(32).also {
+            val d = SHA256Digest()
+            d.update(bodyBytes, 0, bodyBytes.size)
+            d.doFinal(it, 0)
+        }
+
+    // Decompress the 33-byte hex public key into a BC EC point and verify
+    val spec = ECNamedCurveTable.getParameterSpec("secp256r1")
+    val domain = ECDomainParameters(spec.curve, spec.g, spec.n, spec.h)
+    val pubBytes = pubHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+    val q = spec.curve.decodePoint(pubBytes)
+    val pubKeyParams = ECPublicKeyParameters(q, domain)
+
+    val verifier = ECDSASigner().apply { init(false, pubKeyParams) }
+    verifier.verifySignature(hash, r, s) shouldBe true
 }

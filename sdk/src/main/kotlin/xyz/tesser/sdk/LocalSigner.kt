@@ -104,10 +104,10 @@ public class LocalSigner internal constructor(
     public suspend fun signCreateWallet(params: CreateWalletParams): SignedResult = signCreateWalletInternal(signing, params, stamp, api)
 
     /**
-     * Sign the transaction of a rebalance step.
+     * Authorize one sponsored call on EIP-1559 and Tempo networks or sign
+     * the original transaction on Solana.
      *
-     * The signature authorizes the transaction with your API key, without
-     * changing it. The returned [SignedStepResult.signature] is the exact value
+     * The returned [SignedStepResult.signature] is the exact value
      * to pass into the Tesser API's `/sign` request body for that step:
      * `POST /v1/treasury/rebalances/{transferId}/steps/{stepId}/sign` with
      * body `{"signature": result.signature}`. No HTTP is performed; this is a
@@ -115,8 +115,8 @@ public class LocalSigner internal constructor(
      *
      * @throws xyz.tesser.sdk.error.TesserError.ConfigError if [StepForSigning.network]
      *   is not a supported network identifier.
-     * @throws xyz.tesser.sdk.error.TesserError.SigningError if signing fails
-     *   (malformed key, OS crypto provider error, etc.).
+     * @throws xyz.tesser.sdk.error.TesserError.SigningError if the sponsored
+     *   transaction is invalid, its chain differs from the step network, or signing fails.
      */
     public suspend fun signStep(
         step: StepForSigning,

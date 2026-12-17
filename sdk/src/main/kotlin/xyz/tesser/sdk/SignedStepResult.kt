@@ -6,8 +6,8 @@ package xyz.tesser.sdk
  * @property signature Signature for the step's transaction. Pass this
  *   straight into Tesser's `/sign` request body as the `signature` field:
  *   `POST /v1/treasury/rebalances/{transferId}/steps/{stepId}/sign` with
- *   body `{"signature": signedStepResult.signature}`. Tesser completes the
- *   transfer and broadcasts it.
+ *   body `{"signature": signedStepResult.signature}`. Tesser forwards the
+ *   signed request to Turnkey.
  * @property unsignedTransaction Echo of the `unsignedTransaction` field from
  *   the input [StepForSigning]. Useful for logging and audit trails.
  * @property metadata Diagnostic context: the signature header and the exact
